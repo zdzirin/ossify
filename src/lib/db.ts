@@ -1,108 +1,53 @@
 import "server-only";
 
-import mysql, {
-  type Pool,
-  type PoolOptions,
-  type ResultSetHeader,
-  type RowDataPacket,
-} from "mysql2/promise";
+import Database from "better-sqlite3";
+import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+
+import * as schema from "./db/schema";
 
 declare global {
-  var __mysqlPool: Pool | undefined;
+  var __sqliteClient: Database.Database | undefined;
+  var __db: BetterSQLite3Database<typeof schema> | undefined;
 }
 
-function buildPool(): Pool {
-  const {
-    MYSQL_HOST,
-    MYSQL_PORT,
-    MYSQL_USER,
-    MYSQL_PASSWORD,
-    MYSQL_DATABASE,
-    MYSQL_SSL,
-    MYSQL_CONNECTION_LIMIT,
-  } = process.env;
-
-  if (!MYSQL_HOST || !MYSQL_USER || !MYSQL_DATABASE) {
-    throw new Error(
-      "Missing MySQL env vars. Set MYSQL_HOST, MYSQL_USER, MYSQL_DATABASE (and MYSQL_PASSWORD) in .env.local",
-    );
-  }
-
-  const options: PoolOptions = {
-    host: MYSQL_HOST,
-    port: MYSQL_PORT ? Number(MYSQL_PORT) : 3306,
-    user: MYSQL_USER,
-    password: MYSQL_PASSWORD,
-    database: MYSQL_DATABASE,
-    waitForConnections: true,
-    connectionLimit: MYSQL_CONNECTION_LIMIT
-      ? Number(MYSQL_CONNECTION_LIMIT)
-      : 10,
-    queueLimit: 0,
-    namedPlaceholders: true,
-    dateStrings: false,
-    timezone: "Z",
-    decimalNumbers: false,
-  };
-
-  if (MYSQL_SSL === "true") {
-    options.ssl = { rejectUnauthorized: true };
-  }
-
-  return mysql.createPool(options);
+function resolveDbPath(): string {
+  const url = process.env.DATABASE_URL ?? "./data/ossify.db";
+  const filePath = url.startsWith("file:") ? url.slice("file:".length) : url;
+  return path.isAbsolute(filePath)
+    ? filePath
+    : path.resolve(process.cwd(), filePath);
 }
 
-export function getPool(): Pool {
-  if (global.__mysqlPool) return global.__mysqlPool;
-  const pool = buildPool();
+function getClient(): Database.Database {
+  if (global.__sqliteClient) return global.__sqliteClient;
+
+  const dbPath = resolveDbPath();
+  mkdirSync(path.dirname(dbPath), { recursive: true });
+
+  const client = new Database(dbPath);
+  client.pragma("journal_mode = WAL");
+  client.pragma("foreign_keys = ON");
+
   if (process.env.NODE_ENV !== "production") {
-    global.__mysqlPool = pool;
+    global.__sqliteClient = client;
   }
-  return pool;
+
+  return client;
 }
 
-export async function query<T extends RowDataPacket[] = RowDataPacket[]>(
-  sql: string,
-  params?: unknown,
-): Promise<T> {
-  const [rows] = await getPool().execute<T>(sql, params as never);
-  return rows;
-}
+export function getDb(): BetterSQLite3Database<typeof schema> {
+  if (global.__db) return global.__db;
 
-export async function queryOne<T extends RowDataPacket = RowDataPacket>(
-  sql: string,
-  params?: unknown,
-): Promise<T | null> {
-  const rows = await query<T[]>(sql, params);
-  return rows[0] ?? null;
-}
+  const db = drizzle(getClient(), { schema });
 
-export async function exec(
-  sql: string,
-  params?: unknown,
-): Promise<ResultSetHeader> {
-  const [result] = await getPool().execute<ResultSetHeader>(
-    sql,
-    params as never,
-  );
-  return result;
-}
-
-export async function transaction<T>(
-  fn: (tx: mysql.PoolConnection) => Promise<T>,
-): Promise<T> {
-  const conn = await getPool().getConnection();
-  try {
-    await conn.beginTransaction();
-    const result = await fn(conn);
-    await conn.commit();
-    return result;
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
+  if (process.env.NODE_ENV !== "production") {
+    global.__db = db;
   }
+
+  return db;
 }
 
-export type { RowDataPacket, ResultSetHeader };
+export const db = getDb();
+export { schema };

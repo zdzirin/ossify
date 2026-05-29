@@ -1,15 +1,15 @@
+import { sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { queryOne } from "@/lib/db";
+
+import { db } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
-type Ping = { ok: 1; now: Date };
+type Ping = { ok: number; now: string };
 
 export async function GET() {
   try {
-    const row = await queryOne<Ping & import("mysql2").RowDataPacket>(
-      "SELECT 1 AS ok, NOW() AS now",
-    );
+    const row = db.get<Ping>(sql`SELECT 1 AS ok, datetime('now') AS now`);
     return NextResponse.json({ status: "ok", db: row });
   } catch (err) {
     const message = err instanceof Error ? err.message : "unknown error";

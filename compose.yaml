@@ -7,8 +7,11 @@ services:
     container_name: nextjs-sample-dev
     ports:
       - "3000:3000"
+    volumes:
+      - ./data:/app/data
     environment:
       - WATCHPACK_POLLING=true
+      - DATABASE_URL=./data/ossify.db
     develop:
       watch:
         - action: sync
